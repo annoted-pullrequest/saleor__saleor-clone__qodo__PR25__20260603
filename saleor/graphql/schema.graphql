@@ -13204,6 +13204,28 @@ type Page implements Node & ObjectWithMetadata & ObjectWithAttributes @doc(categ
   """Determines the type of page"""
   pageType: PageType!
 
+  """
+  Name of the page type.
+  
+  Added in Saleor 3.23.
+  """
+  pageTypeName: String!
+
+  """
+  Short summary generated for page listings.
+  
+  Added in Saleor 3.23.
+  """
+  excerpt(
+    """Maximum number of characters to return."""
+    maxLength: PositiveInt = 160
+
+    """
+    Whether SEO description should be used when page content is empty.
+    """
+    useSeoFallback: Boolean = true
+  ): String
+
   """Date and time at which page was created."""
   created: DateTime!
 

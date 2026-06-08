@@ -451,3 +451,118 @@ def test_pages_attribute_with_incorrect_channel_slug(
     content = get_graphql_content(response)
     pages_data = content["data"]["pages"]["edges"]
     assert len(pages_data) == 0
+
+
+QUERY_PAGE_EXCERPT = """
+    query PageExcerpt($id: ID!, $maxLength: PositiveInt, $useSeoFallback: Boolean) {
+        page(id: $id) {
+            title
+            pageTypeName
+            excerpt(maxLength: $maxLength, useSeoFallback: $useSeoFallback)
+        }
+    }
+"""
+
+
+def test_page_excerpt_uses_public_metadata(
+    staff_api_client, page, permission_manage_pages
+):
+    # given
+    excerpt = "Seasonal landing page shown in storefront navigation."
+    page.store_value_in_metadata({"excerpt": excerpt})
+    page.save(update_fields=["metadata"])
+    page_id = graphene.Node.to_global_id("Page", page.pk)
+    staff_api_client.user.user_permissions.add(permission_manage_pages)
+    variables = {"id": page_id, "maxLength": 160}
+
+    # when
+    response = staff_api_client.post_graphql(QUERY_PAGE_EXCERPT, variables)
+
+    # then
+    content = get_graphql_content(response)
+    data = content["data"]["page"]
+    assert data["title"] == page.title
+    assert data["pageTypeName"] == page.page_type.name
+    assert data["excerpt"] == excerpt
+
+
+def test_page_excerpt_truncates_content(
+    staff_api_client, page, permission_manage_pages
+):
+    # given
+    text = "Collections, sizing guides, and return policy details for shoppers."
+    page.content = dummy_editorjs(text)
+    page.save(update_fields=["content"])
+    page_id = graphene.Node.to_global_id("Page", page.pk)
+    staff_api_client.user.user_permissions.add(permission_manage_pages)
+    max_length = 22
+    variables = {"id": page_id, "maxLength": max_length}
+
+    # when
+    response = staff_api_client.post_graphql(QUERY_PAGE_EXCERPT, variables)
+
+    # then
+    content = get_graphql_content(response)
+    data = content["data"]["page"]
+    assert data["excerpt"] == "Collections, sizing..."
+
+
+def test_page_excerpt_uses_seo_description_when_content_is_empty(
+    staff_api_client, page, permission_manage_pages
+):
+    # given
+    seo_description = "Helpful customer-service page summary."
+    page.content = {}
+    page.seo_description = seo_description
+    page.save(update_fields=["content", "seo_description"])
+    page_id = graphene.Node.to_global_id("Page", page.pk)
+    staff_api_client.user.user_permissions.add(permission_manage_pages)
+    variables = {"id": page_id}
+
+    # when
+    response = staff_api_client.post_graphql(QUERY_PAGE_EXCERPT, variables)
+
+    # then
+    content = get_graphql_content(response)
+    data = content["data"]["page"]
+    assert data["excerpt"] == seo_description
+
+
+PAGES_QUERY_WITH_EXCERPTS = """
+    query {
+        pages(first: 5) {
+            edges {
+                node {
+                    slug
+                    pageTypeName
+                    excerpt(maxLength: 32)
+                }
+            }
+        }
+    }
+"""
+
+
+def test_pages_query_returns_excerpts_for_listing(
+    staff_api_client, page_list, permission_manage_pages
+):
+    # given
+    content_by_page = {}
+    for index, page in enumerate(page_list):
+        content = f"Listing summary for page {index} shown on category hubs."
+        page.content = dummy_editorjs(content)
+        content_by_page[page.slug] = content
+    Page.objects.bulk_update(page_list, ["content"])
+    staff_api_client.user.user_permissions.add(permission_manage_pages)
+
+    # when
+    response = staff_api_client.post_graphql(PAGES_QUERY_WITH_EXCERPTS)
+
+    # then
+    content = get_graphql_content(response)
+    data = content["data"]["pages"]["edges"]
+    assert len(data) == len(page_list)
+    for edge in data:
+        node = edge["node"]
+        expected_content = content_by_page[node["slug"]]
+        assert node["excerpt"] == f"{expected_content[:29]}..."

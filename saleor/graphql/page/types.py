@@ -2,6 +2,7 @@ import graphene
 
 from ...attribute import models as attribute_models
 from ...page import models
+from ...page.utils import get_page_excerpt
 from ...permission.enums import PagePermissions, PageTypePermissions
 from ...permission.utils import all_permissions_required
 from ..attribute.dataloaders.assigned_attributes import (
@@ -33,7 +34,12 @@ from ..core.context import (
     ChannelQsContext,
     get_database_connection_name,
 )
-from ..core.descriptions import ADDED_IN_322, DEPRECATED_IN_3X_INPUT, RICH_CONTENT
+from ..core.descriptions import (
+    ADDED_IN_322,
+    ADDED_IN_323,
+    DEPRECATED_IN_3X_INPUT,
+    RICH_CONTENT,
+)
 from ..core.doc_category import DOC_CATEGORY_PAGES
 from ..core.federation import federated_entity, resolve_federation_references
 from ..core.fields import FilterConnectionField, JSONString, PermissionsField
@@ -167,6 +173,22 @@ class Page(ChannelContextType[models.Page]):
     page_type = graphene.Field(
         PageType, required=True, description="Determines the type of page"
     )
+    page_type_name = graphene.String(
+        required=True, description="Name of the page type." + ADDED_IN_323
+    )
+    excerpt = graphene.String(
+        max_length=PositiveInt(
+            description="Maximum number of characters to return.",
+            default_value=160,
+        ),
+        use_seo_fallback=graphene.Boolean(
+            description=(
+                "Whether SEO description should be used when page content is empty."
+            ),
+            default_value=True,
+        ),
+        description="Short summary generated for page listings." + ADDED_IN_323,
+    )
     created = DateTime(
         required=True, description="Date and time at which page was created."
     )
@@ -239,6 +261,27 @@ class Page(ChannelContextType[models.Page]):
     @staticmethod
     def resolve_page_type(root: ChannelContext[models.Page], info: ResolveInfo):
         return PageTypeByIdLoader(info.context).load(root.node.page_type_id)
+
+    @staticmethod
+    def resolve_page_type_name(root: ChannelContext[models.Page], info: ResolveInfo):
+        return (
+            models.PageType.objects.using(get_database_connection_name(info.context))
+            .get(pk=root.node.page_type_id)
+            .name
+        )
+
+    @staticmethod
+    def resolve_excerpt(
+        root: ChannelContext[models.Page],
+        _info: ResolveInfo,
+        max_length: int = 160,
+        use_seo_fallback: bool = True,
+    ):
+        return get_page_excerpt(
+            root.node,
+            max_length=max_length,
+            use_seo_fallback=use_seo_fallback,
+        )
 
     @staticmethod
     def resolve_content_json(root: ChannelContext[models.Page], _info: ResolveInfo):
